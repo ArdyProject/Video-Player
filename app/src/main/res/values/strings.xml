@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CinePlay Video</string>
+    <string name="search_hint">Cari video lokal...</string>
+    <string name="open_file">Buka File</string>
+    <string name="stream_url">Stream URL</string>
+    <string name="grant_permission">Izinkan Akses Video</string>
+    <string name="permission_rationale">Aplikasi membutuhkan izin penyimpanan untuk menampilkan daftar video dari perangkat Anda. Anda tetap bisa memutar file atau URL secara langsung tanpa izin ini.</string>
+    <string name="empty_videos">Tidak ada video ditemukan di perangkat.</string>
+    <string name="enter_stream_url">Masukkan URL Video (MP4 / M3U8 / MPD)</string>
+    <string name="play">Putar</string>
+    <string name="cancel">Batal</string>
+    <string name="screen_locked">Layar terkunci. Ketuk gembok untuk membuka.</string>
+</resources>
