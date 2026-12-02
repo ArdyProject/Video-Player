@@ -24,6 +24,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var repository: VideoRepository
+    private lateinit var historyManager: PlaybackHistoryManager
     private lateinit var adapter: VideoAdapter
 
     private val requiredPermission: String
@@ -46,9 +47,12 @@ class MainActivity : AppCompatActivity() {
     private val pickVideoLauncher = registerForActivityResult(
         ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
-        uri?.let {
-            openPlayer(it, it.lastPathSegment ?: "Local Video")
+        if (uri == null) return@registerForActivityResult
+        if (!PlaybackHistoryManager.isValidPlayableUri(this, uri)) {
+            Toast.makeText(this, "File video tidak valid atau tidak dapat dibaca", Toast.LENGTH_SHORT).show()
+            return@registerForActivityResult
         }
+        openSinglePlayer(uri, uri.lastPathSegment ?: "Local Video")
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -57,8 +61,9 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         repository = VideoRepository(this)
-        adapter = VideoAdapter(lifecycleScope) { video ->
-            openPlayer(video.uri, video.title)
+        historyManager = PlaybackHistoryManager(this)
+        adapter = VideoAdapter(lifecycleScope, historyManager) { playlist, position ->
+            openPlaylistPlayer(playlist, position)
         }
 
         binding.rvVideos.layoutManager = LinearLayoutManager(this)
@@ -87,6 +92,43 @@ class MainActivity : AppCompatActivity() {
         checkPermissionAndLoad()
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Refresh dashboard spectrum progress bars & last played minute when returning from Player
+        adapter.refreshProgress()
+        updateQuickResumeCard()
+    }
+
+    private fun updateQuickResumeCard() {
+        val lastProgress = historyManager.getLastUnfinishedVideo()
+        val parsedUri = lastProgress?.let { Uri.parse(it.uriString) }
+
+        if (lastProgress != null && parsedUri != null && PlaybackHistoryManager.isValidPlayableUri(this, parsedUri)) {
+            binding.cardQuickResume.visibility = View.VISIBLE
+            binding.tvQuickResumeTitle.text = lastProgress.title
+            val posStr = PlaybackHistoryManager.formatTime(lastProgress.positionMs)
+            val durStr = PlaybackHistoryManager.formatTime(lastProgress.durationMs)
+            binding.tvQuickResumeTime.text = "Terakhir: $posStr / $durStr"
+
+            binding.spectrumQuickResume.setSeedKey(lastProgress.uriString)
+            binding.spectrumQuickResume.setProgress(lastProgress.fraction)
+
+            val launchResume = View.OnClickListener {
+                val currentItems = adapter.getCurrentItems()
+                val idx = currentItems.indexOfFirst { it.uri == parsedUri }
+                if (idx >= 0) {
+                    openPlaylistPlayer(currentItems, idx)
+                } else {
+                    openSinglePlayer(parsedUri, lastProgress.title)
+                }
+            }
+            binding.cardQuickResume.setOnClickListener(launchResume)
+            binding.btnQuickResumePlay.setOnClickListener(launchResume)
+        } else {
+            binding.cardQuickResume.visibility = View.GONE
+        }
+    }
+
     private fun checkPermissionAndLoad() {
         if (ContextCompat.checkSelfPermission(this, requiredPermission) == PackageManager.PERMISSION_GRANTED) {
             loadVideos()
@@ -103,6 +145,7 @@ class MainActivity : AppCompatActivity() {
             val videos = repository.loadLocalVideos()
             binding.swipeRefresh.isRefreshing = false
             adapter.submitList(videos)
+            updateQuickResumeCard()
 
             if (videos.isEmpty()) {
                 binding.layoutState.visibility = View.VISIBLE
@@ -135,21 +178,54 @@ class MainActivity : AppCompatActivity() {
             .setTitle(R.string.enter_stream_url)
             .setView(container)
             .setPositiveButton(R.string.play) { _, _ ->
-                val url = input.text.toString().trim()
-                if (url.startsWith("http://") || url.startsWith("https://")) {
-                    openPlayer(Uri.parse(url), url.substringAfterLast('/').ifBlank { "Network Stream" })
-                } else {
-                    Toast.makeText(this, "Masukkan URL http:// atau https:// yang valid", Toast.LENGTH_SHORT).show()
+                val rawUrl = input.text.toString().trim()
+                if (rawUrl.isEmpty()) {
+                    Toast.makeText(this, "URL tidak boleh kosong", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
                 }
+                val parsedUri = Uri.parse(rawUrl)
+                if (!PlaybackHistoryManager.isValidPlayableUri(this, parsedUri)) {
+                    Toast.makeText(this, "Format URL tidak valid. Gunakan http:// atau https:// yang benar", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                val title = parsedUri.lastPathSegment?.takeIf { it.isNotBlank() } ?: "Network Stream"
+                openSinglePlayer(parsedUri, title)
             }
             .setNegativeButton(R.string.cancel, null)
             .show()
     }
 
-    private fun openPlayer(uri: Uri, title: String) {
+    private fun openPlaylistPlayer(playlist: List<VideoItem>, startIndex: Int) {
+        if (playlist.isEmpty() || startIndex !in playlist.indices) {
+            Toast.makeText(this, "Daftar video tidak valid", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val selected = playlist[startIndex]
+        if (!PlaybackHistoryManager.isValidPlayableUri(this, selected.uri)) {
+            Toast.makeText(this, "File video sudah tidak tersedia atau rusak", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val uris = ArrayList(playlist.map { it.uri.toString() })
+        val titles = ArrayList(playlist.map { it.title })
+
+        val intent = Intent(this, PlayerActivity::class.java).apply {
+            data = selected.uri
+            putExtra(PlayerActivity.EXTRA_VIDEO_TITLE, selected.title)
+            putStringArrayListExtra(PlayerActivity.EXTRA_PLAYLIST_URIS, uris)
+            putStringArrayListExtra(PlayerActivity.EXTRA_PLAYLIST_TITLES, titles)
+            putExtra(PlayerActivity.EXTRA_CURRENT_INDEX, startIndex)
+        }
+        startActivity(intent)
+    }
+
+    private fun openSinglePlayer(uri: Uri, title: String) {
         val intent = Intent(this, PlayerActivity::class.java).apply {
             data = uri
             putExtra(PlayerActivity.EXTRA_VIDEO_TITLE, title)
+            putStringArrayListExtra(PlayerActivity.EXTRA_PLAYLIST_URIS, arrayListOf(uri.toString()))
+            putStringArrayListExtra(PlayerActivity.EXTRA_PLAYLIST_TITLES, arrayListOf(title))
+            putExtra(PlayerActivity.EXTRA_CURRENT_INDEX, 0)
         }
         startActivity(intent)
     }

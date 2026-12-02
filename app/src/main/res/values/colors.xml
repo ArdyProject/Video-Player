@@ -5,8 +5,10 @@
     <color name="surface_variant">#252A37</color>
     <color name="primary_accent">#7C4DFF</color>
     <color name="primary_accent_light">#B388FF</color>
+    <color name="cyan_accent">#18FFFF</color>
+    <color name="success_green">#00E676</color>
     <color name="text_primary">#F5F7FA</color>
     <color name="text_secondary">#9AA4B8</color>
     <color name="badge_bg">#CC000000</color>
-    <color name="overlay_scrim">#80000000</color>
+    <color name="overlay_scrim">#99000000</color>
 </resources>

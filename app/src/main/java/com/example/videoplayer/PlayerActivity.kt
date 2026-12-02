@@ -16,10 +16,13 @@ import android.view.View
 import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -28,6 +31,10 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.example.videoplayer.databinding.ActivityPlayerBinding
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 @OptIn(UnstableApi::class)
@@ -35,12 +42,23 @@ class PlayerActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_VIDEO_TITLE = "extra_video_title"
+        const val EXTRA_PLAYLIST_URIS = "extra_playlist_uris"
+        const val EXTRA_PLAYLIST_TITLES = "extra_playlist_titles"
+        const val EXTRA_CURRENT_INDEX = "extra_current_index"
     }
 
     private lateinit var binding: ActivityPlayerBinding
+    private lateinit var historyManager: PlaybackHistoryManager
     private var player: ExoPlayer? = null
+
+    private var playlistUris: List<Uri> = emptyList()
+    private var playlistTitles: List<String> = emptyList()
+    private var currentIndex: Int = 0
+
     private var videoUri: Uri? = null
     private var videoTitle: String = "Video"
+    private var consecutiveErrors = 0
+    private var hasAppliedInitialResume = false
 
     private var isScreenLocked = false
     private var currentResizeIndex = 0
@@ -56,13 +74,16 @@ class PlayerActivity : AppCompatActivity() {
 
     private lateinit var audioManager: AudioManager
     private lateinit var gestureDetector: GestureDetector
+    private var progressTickerJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityPlayerBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        historyManager = PlaybackHistoryManager(this)
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
         hideSystemBars()
         extractIntentData(intent)
         setupControls()
@@ -71,6 +92,7 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        saveCurrentPlaybackProgress()
         setIntent(intent)
         extractIntentData(intent)
         releasePlayer()
@@ -78,16 +100,75 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun extractIntentData(intent: Intent?) {
-        videoUri = intent?.data
-        videoTitle = intent?.getStringExtra(EXTRA_VIDEO_TITLE)
-            ?: videoUri?.lastPathSegment
-            ?: "Video"
+        val rawUris = intent?.getStringArrayListExtra(EXTRA_PLAYLIST_URIS)
+        val rawTitles = intent?.getStringArrayListExtra(EXTRA_PLAYLIST_TITLES)
+
+        if (!rawUris.isNullOrEmpty()) {
+            playlistUris = rawUris.mapNotNull { str ->
+                runCatching { Uri.parse(str) }.getOrNull()
+            }
+            playlistTitles = rawTitles ?: playlistUris.map { it.lastPathSegment ?: "Video" }
+            val requestedIdx = intent.getIntExtra(EXTRA_CURRENT_INDEX, 0)
+            currentIndex = if (requestedIdx in playlistUris.indices) requestedIdx else 0
+            videoUri = playlistUris.getOrNull(currentIndex)
+            videoTitle = playlistTitles.getOrNull(currentIndex)
+                ?: intent.getStringExtra(EXTRA_VIDEO_TITLE)
+                ?: "Video"
+        } else {
+            val singleUri = intent?.data
+            videoUri = singleUri
+            videoTitle = intent?.getStringExtra(EXTRA_VIDEO_TITLE)
+                ?: singleUri?.lastPathSegment
+                ?: "Video"
+            playlistUris = if (singleUri != null) listOf(singleUri) else emptyList()
+            playlistTitles = listOf(videoTitle)
+            currentIndex = 0
+        }
+
+        consecutiveErrors = 0
+        hasAppliedInitialResume = false
+        updateHeaderUi()
+    }
+
+    private fun updateHeaderUi() {
         binding.tvVideoTitle.text = videoTitle
+        videoUri?.let { binding.playerSpectrumProgress.setSeedKey(it.toString()) }
+
+        val autoNext = historyManager.isAutoNextEnabled()
+        val activeTint = if (autoNext) R.color.cyan_accent else R.color.text_secondary
+        binding.btnAutoNext.setColorFilter(ContextCompat.getColor(this, activeTint))
+
+        if (playlistUris.size > 1) {
+            binding.tvQueueInfo.visibility = View.VISIBLE
+            val status = if (autoNext) "Putar Otomatis Aktif" else "Putar Otomatis Nonaktif"
+            binding.tvQueueInfo.text = "${currentIndex + 1} / ${playlistUris.size} • $status"
+        } else {
+            binding.tvQueueInfo.visibility = View.GONE
+        }
+
+        binding.btnPrev.alpha = if (currentIndex > 0) 1.0f else 0.4f
+        binding.btnNext.alpha = if (currentIndex < playlistUris.size - 1) 1.0f else 0.4f
     }
 
     private fun setupControls() {
         binding.btnBack.setOnClickListener {
+            saveCurrentPlaybackProgress()
             finish()
+        }
+
+        binding.btnPrev.setOnClickListener {
+            playPreviousVideo()
+        }
+
+        binding.btnNext.setOnClickListener {
+            playNextVideo(isAutomatic = false)
+        }
+
+        binding.btnAutoNext.setOnClickListener {
+            val nextState = !historyManager.isAutoNextEnabled()
+            historyManager.setAutoNextEnabled(nextState)
+            updateHeaderUi()
+            showHud(if (nextState) "Putar Otomatis: Aktif" else "Putar Otomatis: Nonaktif")
         }
 
         binding.btnSpeed.setOnClickListener {
@@ -129,10 +210,20 @@ class PlayerActivity : AppCompatActivity() {
             setScreenLocked(false)
         }
 
+        binding.playerSpectrumProgress.onSeekListener = { fraction ->
+            val exo = player
+            if (exo != null && exo.duration > 0L) {
+                val targetMs = (exo.duration * fraction).toLong()
+                exo.seekTo(targetMs)
+                showHud("Posisi: ${PlaybackHistoryManager.formatTime(targetMs)}")
+            }
+        }
+
         binding.playerView.setControllerVisibilityListener(
             PlayerView.ControllerVisibilityListener { visibility ->
                 if (!isScreenLocked) {
                     binding.topBar.visibility = visibility
+                    binding.bottomSpectrumContainer.visibility = visibility
                 }
             }
         )
@@ -225,7 +316,7 @@ class PlayerActivity : AppCompatActivity() {
         binding.tvGestureHud.text = text
         binding.tvGestureHud.visibility = View.VISIBLE
         binding.tvGestureHud.removeCallbacks(hideHudRunnable)
-        binding.tvGestureHud.postDelayed(hideHudRunnable, 900L)
+        binding.tvGestureHud.postDelayed(hideHudRunnable, 1300L)
     }
 
     private fun setScreenLocked(locked: Boolean) {
@@ -233,12 +324,14 @@ class PlayerActivity : AppCompatActivity() {
         if (locked) {
             binding.playerView.useController = false
             binding.topBar.visibility = View.GONE
+            binding.bottomSpectrumContainer.visibility = View.GONE
             binding.btnUnlock.visibility = View.VISIBLE
             Toast.makeText(this, R.string.screen_locked, Toast.LENGTH_SHORT).show()
         } else {
             binding.playerView.useController = true
             binding.playerView.showController()
             binding.topBar.visibility = View.VISIBLE
+            binding.bottomSpectrumContainer.visibility = View.VISIBLE
             binding.btnUnlock.visibility = View.GONE
         }
     }
@@ -261,40 +354,190 @@ class PlayerActivity : AppCompatActivity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         if (isInPictureInPictureMode) {
             binding.topBar.visibility = View.GONE
+            binding.bottomSpectrumContainer.visibility = View.GONE
             binding.playerView.useController = false
         } else if (!isScreenLocked) {
             binding.playerView.useController = true
             binding.topBar.visibility = View.VISIBLE
+            binding.bottomSpectrumContainer.visibility = View.VISIBLE
+        }
+    }
+
+    private fun playPreviousVideo() {
+        if (currentIndex <= 0 || playlistUris.isEmpty()) {
+            showHud("Ini adalah video pertama")
+            return
+        }
+        saveCurrentPlaybackProgress()
+        switchToIndex(currentIndex - 1, isAutomatic = false)
+    }
+
+    private fun playNextVideo(isAutomatic: Boolean) {
+        if (currentIndex + 1 >= playlistUris.size) {
+            if (isAutomatic) {
+                showHud("Semua video dalam daftar telah diputar")
+            } else {
+                showHud("Ini adalah video terakhir")
+            }
+            return
+        }
+        if (!isAutomatic) {
+            saveCurrentPlaybackProgress()
+        }
+        switchToIndex(currentIndex + 1, isAutomatic = isAutomatic)
+    }
+
+    private fun switchToIndex(targetIndex: Int, isAutomatic: Boolean) {
+        if (targetIndex !in playlistUris.indices) return
+        val nextUri = playlistUris[targetIndex]
+        val nextTitle = playlistTitles.getOrElse(targetIndex) { nextUri.lastPathSegment ?: "Video" }
+
+        // Validate next video URI before loading
+        if (!PlaybackHistoryManager.isValidPlayableUri(this, nextUri)) {
+            consecutiveErrors++
+            if (consecutiveErrors < playlistUris.size && targetIndex + 1 < playlistUris.size) {
+                Toast.makeText(this, "Melewati file tidak valid: $nextTitle", Toast.LENGTH_SHORT).show()
+                switchToIndex(targetIndex + 1, isAutomatic)
+            } else {
+                Toast.makeText(this, "Tidak ada video valid berikutnya", Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+
+        currentIndex = targetIndex
+        videoUri = nextUri
+        videoTitle = nextTitle
+        hasAppliedInitialResume = false
+        updateHeaderUi()
+
+        if (isAutomatic) {
+            showHud("Putar selanjutnya: $videoTitle")
+        }
+
+        val exo = player
+        if (exo != null) {
+            exo.setMediaItem(MediaItem.fromUri(nextUri))
+            exo.playbackParameters = PlaybackParameters(speedValues[currentSpeedIndex])
+            exo.prepare()
+            exo.playWhenReady = true
+        } else {
+            initializePlayer()
         }
     }
 
     private fun initializePlayer() {
         val uri = videoUri
-        if (uri == null) {
-            Toast.makeText(this, "URI video tidak ditemukan", Toast.LENGTH_SHORT).show()
+        if (uri == null || !PlaybackHistoryManager.isValidPlayableUri(this, uri)) {
+            Toast.makeText(this, "URI video tidak valid atau file tidak ditemukan", Toast.LENGTH_SHORT).show()
             finish()
             return
         }
 
         player = ExoPlayer.Builder(this).build().also { exo ->
             binding.playerView.player = exo
-            val mediaItem = MediaItem.fromUri(uri)
-            exo.setMediaItem(mediaItem)
+            exo.setMediaItem(MediaItem.fromUri(uri))
+            exo.playbackParameters = PlaybackParameters(speedValues[currentSpeedIndex])
             exo.playWhenReady = true
+
             exo.addListener(object : Player.Listener {
-                override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    binding.playerSpectrumProgress.setLivePlaying(isPlaying)
+                    if (!isPlaying) {
+                        saveCurrentPlaybackProgress()
+                    }
+                }
+
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_READY) {
+                        consecutiveErrors = 0
+                        if (!hasAppliedInitialResume) {
+                            hasAppliedInitialResume = true
+                            val currentUri = videoUri
+                            val dur = exo.duration
+                            if (currentUri != null && dur > 0L) {
+                                val saved = historyManager.getProgress(currentUri)
+                                if (saved != null && saved.hasResumePoint && saved.positionMs < dur) {
+                                    exo.seekTo(saved.positionMs)
+                                    showHud("Melanjutkan dari ${PlaybackHistoryManager.formatTime(saved.positionMs)}")
+                                }
+                            }
+                        }
+                    } else if (playbackState == Player.STATE_ENDED) {
+                        val currentUri = videoUri
+                        val dur = exo.duration
+                        if (currentUri != null && dur > 0L) {
+                            historyManager.markCompleted(currentUri, videoTitle, dur)
+                        }
+                        binding.playerSpectrumProgress.setProgress(1f)
+                        binding.playerSpectrumProgress.setLivePlaying(false)
+
+                        if (historyManager.isAutoNextEnabled()) {
+                            playNextVideo(isAutomatic = true)
+                        }
+                    }
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    consecutiveErrors++
                     Toast.makeText(
                         this@PlayerActivity,
-                        "Gagal memutar video: ${error.localizedMessage}",
-                        Toast.LENGTH_LONG
+                        "Gagal memutar '$videoTitle': ${error.errorCodeName}",
+                        Toast.LENGTH_SHORT
                     ).show()
+
+                    if (historyManager.isAutoNextEnabled() &&
+                        consecutiveErrors < playlistUris.size &&
+                        currentIndex + 1 < playlistUris.size
+                    ) {
+                        playNextVideo(isAutomatic = true)
+                    }
                 }
             })
+
             exo.prepare()
+        }
+
+        startProgressTicker()
+    }
+
+    private fun startProgressTicker() {
+        progressTickerJob?.cancel()
+        progressTickerJob = lifecycleScope.launch {
+            var tickCounter = 0
+            while (isActive) {
+                val exo = player
+                if (exo != null && exo.duration > 0L) {
+                    val pos = exo.currentPosition.coerceAtLeast(0L)
+                    val dur = exo.duration
+                    val fraction = (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+                    binding.playerSpectrumProgress.setProgress(fraction)
+
+                    // Save playback history every ~2 seconds while playing
+                    if (exo.isPlaying) {
+                        tickCounter++
+                        if (tickCounter % 10 == 0) {
+                            saveCurrentPlaybackProgress()
+                        }
+                    }
+                }
+                delay(200L)
+            }
+        }
+    }
+
+    private fun saveCurrentPlaybackProgress() {
+        val exo = player ?: return
+        val uri = videoUri ?: return
+        val dur = exo.duration
+        val pos = exo.currentPosition
+        if (dur > 0L && pos >= 0L) {
+            historyManager.saveProgress(uri, videoTitle, pos, dur)
         }
     }
 
     private fun releasePlayer() {
+        progressTickerJob?.cancel()
+        saveCurrentPlaybackProgress()
         player?.release()
         player = null
     }
@@ -325,6 +568,7 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        saveCurrentPlaybackProgress()
         if (Build.VERSION.SDK_INT <= 23) {
             releasePlayer()
         }

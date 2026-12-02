@@ -26,69 +26,127 @@
         android:background="@color/overlay_scrim"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="12dp"
+        android:paddingHorizontal="8dp"
         android:paddingVertical="10dp">
 
         <ImageButton
             android:id="@+id/btnBack"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="@string/cancel"
             android:src="@drawable/ic_back" />
 
-        <TextView
-            android:id="@+id/tvVideoTitle"
+        <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginHorizontal="8dp"
+            android:layout_marginHorizontal="6dp"
             android:layout_weight="1"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:textColor="@android:color/white"
-            android:textSize="16sp"
-            android:textStyle="bold"
-            tools:text="Movie.mp4" />
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tvVideoTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="@android:color/white"
+                android:textSize="15sp"
+                android:textStyle="bold"
+                tools:text="Movie.mp4" />
+
+            <TextView
+                android:id="@+id/tvQueueInfo"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="@color/cyan_accent"
+                android:textSize="11sp"
+                android:visibility="gone"
+                tools:text="1 / 12 • Putar Otomatis Aktif"
+                tools:visibility="visible" />
+        </LinearLayout>
+
+        <ImageButton
+            android:id="@+id/btnPrev"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Previous Video"
+            android:src="@drawable/ic_skip_previous" />
+
+        <ImageButton
+            android:id="@+id/btnNext"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Next Video"
+            android:src="@drawable/ic_skip_next" />
+
+        <ImageButton
+            android:id="@+id/btnAutoNext"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Toggle Auto Next"
+            android:src="@drawable/ic_auto_next" />
 
         <ImageButton
             android:id="@+id/btnSpeed"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="Speed"
             android:src="@drawable/ic_speed" />
 
         <ImageButton
             android:id="@+id/btnAspect"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="Aspect Ratio"
             android:src="@drawable/ic_aspect_ratio" />
 
         <ImageButton
             android:id="@+id/btnRotate"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="Rotate Screen"
             android:src="@drawable/ic_screen_rotation" />
 
         <ImageButton
             android:id="@+id/btnPip"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="Picture in Picture"
             android:src="@drawable/ic_pip" />
 
         <ImageButton
             android:id="@+id/btnLock"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="Lock Screen"
             android:src="@drawable/ic_lock_open" />
+    </LinearLayout>
+
+    <!-- Live Interactive Spectrum Progress Overlay above Bottom Controller -->
+    <LinearLayout
+        android:id="@+id/bottomSpectrumContainer"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:layout_marginBottom="86dp"
+        android:orientation="vertical"
+        android:paddingHorizontal="16dp">
+
+        <com.example.videoplayer.SpectrumProgressView
+            android:id="@+id/playerSpectrumProgress"
+            android:layout_width="match_parent"
+            android:layout_height="22dp" />
     </LinearLayout>
 
     <!-- Unlock Button when Screen is Locked -->
@@ -103,7 +161,7 @@
         android:src="@drawable/ic_lock"
         android:visibility="gone" />
 
-    <!-- Center Gesture Feedback HUD (Brightness / Volume / Seek) -->
+    <!-- Center Gesture / Auto-Next / Resume Feedback HUD -->
     <TextView
         android:id="@+id/tvGestureHud"
         android:layout_width="wrap_content"
@@ -113,9 +171,9 @@
         android:paddingHorizontal="20dp"
         android:paddingVertical="12dp"
         android:textColor="@android:color/white"
-        android:textSize="16sp"
+        android:textSize="15sp"
         android:textStyle="bold"
         android:visibility="gone"
-        tools:text="Volume: 75%" />
+        tools:text="Melanjutkan dari 04:15" />
 
 </FrameLayout>

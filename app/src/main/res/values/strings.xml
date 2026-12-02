@@ -9,6 +9,8 @@
     <string name="empty_videos">Tidak ada video ditemukan di perangkat.</string>
     <string name="enter_stream_url">Masukkan URL Video (MP4 / M3U8 / MPD)</string>
     <string name="play">Putar</string>
+    <string name="resume">Lanjut</string>
     <string name="cancel">Batal</string>
     <string name="screen_locked">Layar terkunci. Ketuk gembok untuk membuka.</string>
+    <string name="continue_watching">Lanjutkan Menonton</string>
 </resources>
