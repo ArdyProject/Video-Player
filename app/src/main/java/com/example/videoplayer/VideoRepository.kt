@@ -54,7 +54,6 @@ class VideoRepository(private val context: Context) {
                     val height = cursor.getInt(heightCol)
                     val folder = cursor.getString(bucketCol) ?: "Internal"
 
-                    // Validate valid duration and non-empty file size
                     if (duration > 0L && size > 0L) {
                         val contentUri = ContentUris.withAppendedId(
                             MediaStore.Video.Media.EXTERNAL_CONTENT_URI,

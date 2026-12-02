@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">CinePlay Video</string>
+    <string name="app_tagline">Native Beat-Spectrum Video Player</string>
     <string name="search_hint">Cari video lokal...</string>
     <string name="open_file">Buka File</string>
     <string name="stream_url">Stream URL</string>
@@ -13,4 +14,6 @@
     <string name="cancel">Batal</string>
     <string name="screen_locked">Layar terkunci. Ketuk gembok untuk membuka.</string>
     <string name="continue_watching">Lanjutkan Menonton</string>
+    <string name="dev_info_title">Informasi Developer</string>
+    <string name="dev_start_btn">Mulai Menonton</string>
 </resources>

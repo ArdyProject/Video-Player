@@ -26,7 +26,10 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.example.videoplayer.databinding.ActivityPlayerBinding
@@ -50,6 +53,7 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var binding: ActivityPlayerBinding
     private lateinit var historyManager: PlaybackHistoryManager
     private var player: ExoPlayer? = null
+    private var spectrumAudioProcessor: SpectrumAudioProcessor? = null
 
     private var playlistUris: List<Uri> = emptyList()
     private var playlistTitles: List<String> = emptyList()
@@ -392,7 +396,6 @@ class PlayerActivity : AppCompatActivity() {
         val nextUri = playlistUris[targetIndex]
         val nextTitle = playlistTitles.getOrElse(targetIndex) { nextUri.lastPathSegment ?: "Video" }
 
-        // Validate next video URI before loading
         if (!PlaybackHistoryManager.isValidPlayableUri(this, nextUri)) {
             consecutiveErrors++
             if (consecutiveErrors < playlistUris.size && targetIndex + 1 < playlistUris.size) {
@@ -408,6 +411,7 @@ class PlayerActivity : AppCompatActivity() {
         videoUri = nextUri
         videoTitle = nextTitle
         hasAppliedInitialResume = false
+        spectrumAudioProcessor?.resetDecay()
         updateHeaderUi()
 
         if (isAutomatic) {
@@ -433,7 +437,28 @@ class PlayerActivity : AppCompatActivity() {
             return
         }
 
-        player = ExoPlayer.Builder(this).build().also { exo ->
+        val processor = SpectrumAudioProcessor(bandCount = 54).apply {
+            onSpectrumFrameListener = { bands, beatIntensity ->
+                binding.playerSpectrumProgress.updateAudioSpectrum(bands, beatIntensity)
+            }
+        }
+        spectrumAudioProcessor = processor
+
+        val renderersFactory = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setAudioProcessors(arrayOf(processor))
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .build()
+            }
+        }
+
+        player = ExoPlayer.Builder(this, renderersFactory).build().also { exo ->
             binding.playerView.player = exo
             exo.setMediaItem(MediaItem.fromUri(uri))
             exo.playbackParameters = PlaybackParameters(speedValues[currentSpeedIndex])
@@ -443,6 +468,7 @@ class PlayerActivity : AppCompatActivity() {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     binding.playerSpectrumProgress.setLivePlaying(isPlaying)
                     if (!isPlaying) {
+                        processor.resetDecay()
                         saveCurrentPlaybackProgress()
                     }
                 }
@@ -468,6 +494,7 @@ class PlayerActivity : AppCompatActivity() {
                         if (currentUri != null && dur > 0L) {
                             historyManager.markCompleted(currentUri, videoTitle, dur)
                         }
+                        processor.resetDecay()
                         binding.playerSpectrumProgress.setProgress(1f)
                         binding.playerSpectrumProgress.setLivePlaying(false)
 
@@ -512,7 +539,6 @@ class PlayerActivity : AppCompatActivity() {
                     val fraction = (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
                     binding.playerSpectrumProgress.setProgress(fraction)
 
-                    // Save playback history every ~2 seconds while playing
                     if (exo.isPlaying) {
                         tickCounter++
                         if (tickCounter % 10 == 0) {
@@ -538,6 +564,9 @@ class PlayerActivity : AppCompatActivity() {
     private fun releasePlayer() {
         progressTickerJob?.cancel()
         saveCurrentPlaybackProgress()
+        spectrumAudioProcessor?.onSpectrumFrameListener = null
+        spectrumAudioProcessor = null
+        binding.playerSpectrumProgress.clearAudioSpectrum()
         player?.release()
         player = null
     }

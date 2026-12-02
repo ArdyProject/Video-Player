@@ -13,12 +13,15 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.animation.LinearInterpolator
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * Custom Spectrum Progress Bar view that visualizes playback progress
- * as vertical audio/video spectrum bars with gradient active fill and optional live pulse.
+ * Custom Spectrum Progress Bar view that supports:
+ * 1. Deterministic video progress visualization on the Dashboard.
+ * 2. Real-time audio FFT spectrum + beat pulse reactivity during video playback.
+ * 3. Animated beat-wave loading effect on the Splash Screen.
  */
 class SpectrumProgressView @JvmOverloads constructor(
     context: Context,
@@ -28,6 +31,9 @@ class SpectrumProgressView @JvmOverloads constructor(
 
     private var barCount = 54
     private var baseAmplitudes = FloatArray(barCount) { 0.45f }
+    private var liveAudioAmplitudes: FloatArray? = null
+    private var beatIntensity = 0f
+
     private var progressFraction = 0f
     private var isLiveAnimating = false
     private var phase = 0f
@@ -36,6 +42,11 @@ class SpectrumProgressView @JvmOverloads constructor(
 
     private val activePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
+    }
+
+    private val beatGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.parseColor("#5518FFFF")
     }
 
     private val inactivePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -49,9 +60,10 @@ class SpectrumProgressView @JvmOverloads constructor(
     }
 
     private val barRect = RectF()
+    private val glowRect = RectF()
 
     private val pulseAnimator = ValueAnimator.ofFloat(0f, (Math.PI * 2).toFloat()).apply {
-        duration = 1400L
+        duration = 1200L
         repeatCount = ValueAnimator.INFINITE
         interpolator = LinearInterpolator()
         addUpdateListener { anim ->
@@ -64,10 +76,6 @@ class SpectrumProgressView @JvmOverloads constructor(
         generateSpectrumPattern("default_video_seed")
     }
 
-    /**
-     * Generates a deterministic spectrum silhouette for a specific video URI/title
-     * so each video card on the dashboard has a unique, consistent spectrum bar pattern.
-     */
     fun setSeedKey(seedKey: String) {
         generateSpectrumPattern(seedKey)
         invalidate()
@@ -83,8 +91,28 @@ class SpectrumProgressView @JvmOverloads constructor(
     }
 
     /**
-     * Updates playback progress in range [0f, 1f].
+     * Feeds real-time FFT audio spectrum magnitudes and beat intensity from SpectrumAudioProcessor.
      */
+    fun updateAudioSpectrum(bands: FloatArray, beat: Float) {
+        if (bands.size == barCount) {
+            liveAudioAmplitudes = bands
+        } else if (bands.isNotEmpty()) {
+            val resampled = FloatArray(barCount) { i ->
+                val srcIdx = ((i.toFloat() / barCount) * bands.size).toInt().coerceIn(0, bands.lastIndex)
+                bands[srcIdx]
+            }
+            liveAudioAmplitudes = resampled
+        }
+        beatIntensity = beat.coerceIn(0f, 1f)
+        postInvalidateOnAnimation()
+    }
+
+    fun clearAudioSpectrum() {
+        liveAudioAmplitudes = null
+        beatIntensity = 0f
+        invalidate()
+    }
+
     fun setProgress(fraction: Float) {
         val clamped = if (fraction.isNaN()) 0f else fraction.coerceIn(0f, 1f)
         if (abs(clamped - progressFraction) >= 0.001f || clamped == 0f || clamped == 1f) {
@@ -93,9 +121,6 @@ class SpectrumProgressView @JvmOverloads constructor(
         }
     }
 
-    /**
-     * Enables subtle live spectrum wave animation during active playback in PlayerActivity.
-     */
     fun setLivePlaying(playing: Boolean) {
         if (isLiveAnimating == playing) return
         isLiveAnimating = playing
@@ -104,6 +129,7 @@ class SpectrumProgressView @JvmOverloads constructor(
         } else {
             pulseAnimator.cancel()
             phase = 0f
+            beatIntensity = 0f
             invalidate()
         }
     }
@@ -134,35 +160,54 @@ class SpectrumProgressView @JvmOverloads constructor(
         val barWidth = (slotWidth * 0.58f).coerceAtLeast(2f)
         val cornerRadius = barWidth / 2f
         val activeThresholdX = w * progressFraction
+        val liveBands = liveAudioAmplitudes
 
         for (i in 0 until barCount) {
             val left = i * slotWidth + (slotWidth - barWidth) / 2f
             val right = left + barWidth
             val centerX = (left + right) / 2f
+            val isPlayedSection = progressFraction > 0f && centerX <= activeThresholdX
 
-            var amp = baseAmplitudes[i]
-            if (isLiveAnimating && centerX <= activeThresholdX) {
-                val dynamicMod = 0.82f + 0.18f * sin(phase + i * 0.45f)
-                amp = (amp * dynamicMod).coerceIn(0.22f, 1.0f)
+            val amp: Float = when {
+                // Real-time audio FFT spectrum active in PlayerActivity
+                liveBands != null && isLiveAnimating -> {
+                    val fftVal = liveBands[i]
+                    val beatBoost = if (i < 16) beatIntensity * 0.22f else beatIntensity * 0.08f
+                    if (isPlayedSection) {
+                        max(0.18f, (fftVal + beatBoost).coerceIn(0.18f, 1.0f))
+                    } else {
+                        // Subtle reactive preview on unplayed portion too
+                        (0.16f + fftVal * 0.36f).coerceIn(0.16f, 0.55f)
+                    }
+                }
+                // Fallback wave animation (e.g., Splash Loading Screen)
+                isLiveAnimating && isPlayedSection -> {
+                    val dynamicMod = 0.68f + 0.32f * sin(phase + i * 0.45f)
+                    (baseAmplitudes[i] * dynamicMod).coerceIn(0.20f, 1.0f)
+                }
+                // Static progress bar on Dashboard cards
+                else -> baseAmplitudes[i]
             }
 
             val barHeight = (h * amp).coerceAtLeast(4f)
             val top = (h - barHeight) / 2f
             val bottom = top + barHeight
 
-            barRect.set(left, top, right, bottom)
-            val paint = if (progressFraction > 0f && centerX <= activeThresholdX) {
-                activePaint
-            } else {
-                inactivePaint
+            if (isPlayedSection && beatIntensity > 0.25f && liveBands != null) {
+                beatGlowPaint.alpha = (beatIntensity * 110).toInt().coerceIn(20, 120)
+                glowRect.set(left - 1.5f, (top - 2f).coerceAtLeast(0f), right + 1.5f, (bottom + 2f).coerceAtMost(h))
+                canvas.drawRoundRect(glowRect, cornerRadius + 1f, cornerRadius + 1f, beatGlowPaint)
             }
+
+            barRect.set(left, top, right, bottom)
+            val paint = if (isPlayedSection) activePaint else inactivePaint
             canvas.drawRoundRect(barRect, cornerRadius, cornerRadius, paint)
         }
 
-        // Draw subtle playhead indicator if partially watched
         if (progressFraction in 0.01f..0.99f && onSeekListener != null) {
             val headX = activeThresholdX.coerceIn(3f, w - 3f)
-            canvas.drawCircle(headX, h / 2f, (h * 0.24f).coerceAtLeast(4f), headPaint)
+            val pulseRadius = (h * 0.20f + beatIntensity * 3.5f).coerceAtLeast(4f)
+            canvas.drawCircle(headX, h / 2f, pulseRadius, headPaint)
         }
     }
 

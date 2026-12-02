@@ -84,7 +84,6 @@ class VideoAdapter(
             binding.tvDuration.text = PlaybackHistoryManager.formatTime(item.durationMs)
             binding.tvMeta.text = "${item.resolution} • ${formatSize(item.sizeBytes)} • ${item.folderName}"
 
-            // Bind Spectrum Progress & Last Played Minute on Dashboard
             binding.spectrumProgress.setSeedKey(item.uri.toString())
             val saved = historyManager.getProgress(item.uri)
             if (saved != null && saved.positionMs > 0L) {

@@ -17,15 +17,21 @@ import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.example.videoplayer.databinding.ActivityMainBinding
+import com.example.videoplayer.databinding.DialogDeveloperInfoBinding
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity() {
 
+    companion object {
+        const val EXTRA_SHOW_DEV_POPUP = "extra_show_dev_popup"
+    }
+
     private lateinit var binding: ActivityMainBinding
     private lateinit var repository: VideoRepository
     private lateinit var historyManager: PlaybackHistoryManager
     private lateinit var adapter: VideoAdapter
+    private var pendingDevPopup = false
 
     private val requiredPermission: String
         get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -73,6 +79,10 @@ class MainActivity : AppCompatActivity() {
             adapter.filter(text?.toString().orEmpty())
         }
 
+        binding.btnDevInfo.setOnClickListener {
+            showDeveloperInfoPopup()
+        }
+
         binding.btnOpenFile.setOnClickListener {
             pickVideoLauncher.launch("video/*")
         }
@@ -89,12 +99,42 @@ class MainActivity : AppCompatActivity() {
             checkPermissionAndLoad()
         }
 
-        checkPermissionAndLoad()
+        // Trigger Developer Info Popup right after Splash Loading Screen finishes
+        if (intent.getBooleanExtra(EXTRA_SHOW_DEV_POPUP, false)) {
+            intent.removeExtra(EXTRA_SHOW_DEV_POPUP)
+            pendingDevPopup = true
+        }
+
+        if (pendingDevPopup) {
+            pendingDevPopup = false
+            showDeveloperInfoPopup {
+                checkPermissionAndLoad()
+            }
+        } else {
+            checkPermissionAndLoad()
+        }
+    }
+
+    private fun showDeveloperInfoPopup(onDismissed: (() -> Unit)? = null) {
+        val dialogBinding = DialogDeveloperInfoBinding.inflate(layoutInflater)
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setView(dialogBinding.root)
+            .setCancelable(true)
+            .create()
+
+        dialogBinding.btnCloseDevDialog.setOnClickListener {
+            dialog.dismiss()
+        }
+
+        dialog.setOnDismissListener {
+            onDismissed?.invoke()
+        }
+
+        dialog.show()
     }
 
     override fun onResume() {
         super.onResume()
-        // Refresh dashboard spectrum progress bars & last played minute when returning from Player
         adapter.refreshProgress()
         updateQuickResumeCard()
     }

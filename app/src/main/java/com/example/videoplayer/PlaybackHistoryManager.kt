@@ -36,9 +36,6 @@ class PlaybackHistoryManager(context: Context) {
         private const val PREFIX_TITLE = "title_"
         private const val PREFIX_TIME = "time_"
 
-        /**
-         * Validates whether a URI is structurally valid and readable/streamable.
-         */
         fun isValidPlayableUri(context: Context, uri: Uri?): Boolean {
             if (uri == null) return false
             val scheme = uri.scheme?.lowercase(Locale.US) ?: return false
